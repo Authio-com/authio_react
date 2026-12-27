@@ -2,6 +2,13 @@ import React, { useState } from "react";
 import { usePasskeys } from "./usePasskeys";
 import { AuthioError } from "./errors";
 
+/** The passkey route is closed, but a code can still prove it's the owner. */
+const ASK_FOR_CODE = new Set([
+  "no_passkey_to_confirm_with",
+  "rp_origin_invalid",
+  "webauthn_cancelled",
+]);
+
 export interface PasskeyManagerProps {
   className?: string;
   /** Passed to {@link enrollPasskey} as `returnUrl`. */
@@ -24,6 +31,7 @@ export function PasskeyManager({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [enrolling, setEnrolling] = useState(false);
+  const [codeFor, setCodeFor] = useState<string | null>(null);
 
   async function onRename(id: string, nickname: string) {
     setBusyId(id);
@@ -37,12 +45,17 @@ export function PasskeyManager({
     }
   }
 
-  async function onRevoke(id: string) {
+  async function onRevoke(id: string, code?: string) {
     setBusyId(id);
     setActionError(null);
     try {
-      await revoke(id);
+      await revoke(id, { code });
+      setCodeFor(null);
     } catch (err) {
+      if (!code && err instanceof AuthioError && ASK_FOR_CODE.has(err.code)) {
+        setCodeFor(id);
+        return;
+      }
       setActionError(err instanceof AuthioError ? err.message : "We couldn't remove that passkey. Please try again.");
     } finally {
       setBusyId(null);
@@ -92,6 +105,7 @@ export function PasskeyManager({
               <PasskeyRow
                 passkey={p}
                 busy={busyId === p.id}
+                askForCode={codeFor === p.id}
                 onRename={onRename}
                 onRevoke={onRevoke}
               />
@@ -106,6 +120,7 @@ export function PasskeyManager({
 function PasskeyRow({
   passkey,
   busy,
+  askForCode,
   onRename,
   onRevoke,
 }: {
@@ -117,10 +132,12 @@ function PasskeyRow({
     last_used_at: string | null;
   };
   busy: boolean;
+  askForCode: boolean;
   onRename: (id: string, nickname: string) => Promise<void>;
-  onRevoke: (id: string) => Promise<void>;
+  onRevoke: (id: string, code?: string) => Promise<void>;
 }) {
   const [nickname, setNickname] = useState(passkey.nickname ?? "");
+  const [code, setCode] = useState("");
 
   return (
     <div className="authio-passkey-manager__row">
@@ -160,6 +177,29 @@ function PasskeyRow({
       >
         Revoke
       </button>
+      {askForCode && (
+        <form
+          className="authio-passkey-manager__code"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (code.trim()) void onRevoke(passkey.id, code.trim());
+          }}
+        >
+          <label>
+            Or enter an authenticator or recovery code to remove it
+            <input
+              type="text"
+              autoComplete="one-time-code"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              disabled={busy}
+            />
+          </label>
+          <button type="submit" disabled={busy || !code.trim()}>
+            Remove passkey
+          </button>
+        </form>
+      )}
     </div>
   );
 }

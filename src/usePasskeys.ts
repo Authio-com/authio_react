@@ -23,7 +23,8 @@ export interface UsePasskeysResult {
   error: string | null;
   refresh: () => Promise<void>;
   rename: (credentialId: string, nickname: string) => Promise<void>;
-  revoke: (credentialId: string) => Promise<void>;
+  /** Prompts for a passkey, or pass an authenticator or recovery `code`. */
+  revoke: (credentialId: string, opts?: { code?: string }) => Promise<void>;
   enroll: (opts?: { returnUrl?: string; next?: string }) => Promise<void>;
 }
 
@@ -96,7 +97,7 @@ export function usePasskeys(): UsePasskeysResult {
   );
 
   const revoke = useCallback(
-    async (credentialId: string) => {
+    async (credentialId: string, opts?: { code?: string }) => {
       const token = await ctx.getAccessToken();
       if (!token) throw notSignedIn();
       await revokePasskey(
@@ -105,6 +106,7 @@ export function usePasskeys(): UsePasskeysResult {
           projectId: ctx.projectId,
           accessToken: token,
           fetchImpl: ctx.fetchImpl,
+          code: opts?.code,
         },
         credentialId,
       );

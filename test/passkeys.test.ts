@@ -10,9 +10,11 @@ import {
   revokePasskey,
   signInOrigin,
 } from "../src/passkeys";
+import { startAuthentication } from "@simplewebauthn/browser";
 import { makeMockFetch } from "./_helpers";
 
 vi.mock("@simplewebauthn/browser", () => ({
+  startAuthentication: vi.fn(async () => ({ id: "cred_2" })),
   startRegistration: vi.fn(async () => ({
     id: "cred-id",
     rawId: "cred-id",
@@ -220,25 +222,59 @@ describe("passkey API helpers", () => {
     expect(body).toEqual({ nickname: "Work laptop" });
   });
 
-  it("revokePasskey DELETEs credential", async () => {
-    const fetchImpl = makeMockFetch([
+  const revokeOpts = (fetchImpl: ReturnType<typeof makeMockFetch>) => ({
+    apiUrl: "https://auth-api.test",
+    projectId: "proj_test",
+    accessToken: "sess_tok",
+    origin: "https://auth.acme.com",
+    fetchImpl: fetchImpl as unknown as typeof fetch,
+  });
+  const revokeFetch = () =>
+    makeMockFetch([
       {
-        match: (url, init) =>
-          url.endsWith("/v1/me/passkeys/cred_1") && init?.method === "DELETE",
+        match: (url) => url.endsWith("/v1/me/passkeys/cred_1/revoke/options"),
+        reply: () => ({ status: 200, body: { challenge: "abc" } }),
+      },
+      {
+        match: (url) => url.includes("/v1/me/passkeys/cred_1"),
         reply: () => ({ status: 200, body: { ok: true } }),
       },
     ]);
 
-    await revokePasskey(
-      {
-        apiUrl: "https://auth-api.test",
-        projectId: "proj_test",
-        accessToken: "sess_tok",
-        fetchImpl: fetchImpl as unknown as typeof fetch,
-      },
-      "cred_1",
-    );
+  it("revokePasskey confirms with a passkey", async () => {
+    const fetchImpl = revokeFetch();
+    await revokePasskey(revokeOpts(fetchImpl), "cred_1");
 
+    expect(startAuthentication).toHaveBeenCalledWith({
+      optionsJSON: { challenge: "abc" },
+    });
+    const last = fetchImpl.calls[1]!;
+    expect(last.url).toBe("https://auth-api.test/v1/me/passkeys/cred_1/revoke");
+    expect(JSON.parse(last.init?.body as string)).toEqual({
+      credential: { id: "cred_2" },
+    });
+    expect(new Headers(last.init?.headers).get("x-authio-origin")).toBe(
+      "https://auth.acme.com",
+    );
+  });
+
+  it("revokePasskey sends a code instead when given one", async () => {
+    const fetchImpl = revokeFetch();
+    await revokePasskey({ ...revokeOpts(fetchImpl), code: "123456" }, "cred_1");
+
+    expect(fetchImpl.calls).toHaveLength(1);
     expect(fetchImpl.calls[0]!.init?.method).toBe("DELETE");
+    expect(
+      new Headers(fetchImpl.calls[0]!.init?.headers).get("x-authio-step-up-code"),
+    ).toBe("123456");
+  });
+
+  it("revokePasskey removes nothing when the prompt is closed", async () => {
+    vi.mocked(startAuthentication).mockRejectedValueOnce(new Error("closed"));
+    const fetchImpl = revokeFetch();
+    await expect(
+      revokePasskey(revokeOpts(fetchImpl), "cred_1"),
+    ).rejects.toMatchObject({ code: "webauthn_cancelled" });
+    expect(fetchImpl.calls).toHaveLength(1);
   });
 });
