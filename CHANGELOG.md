@@ -4,6 +4,15 @@ All notable changes to `@useauthio/react` are documented here. This
 project adheres to [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] — 2026-12-27
+
+### Fixed
+- **Removing a passkey works.** Authio asks for fresh proof before a passkey
+  is removed, and the SDK sent none, so every `revokePasskey` call was refused.
+  It now prompts for a passkey, or takes an authenticator or recovery code in
+  `code`. `usePasskeys().revoke(id, { code })` does the same, and
+  `<PasskeyManager />` offers the code field when no passkey can confirm.
+
 ## [0.3.1] — 2026-11-21
 
 ### Fixed

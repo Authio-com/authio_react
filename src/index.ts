@@ -40,6 +40,7 @@ export type {
   PasskeyApiOptions,
   AddPasskeyOptions,
   EnrollPasskeyOptions,
+  RevokePasskeyOptions,
 } from "./passkeys";
 
 export { usePasskeys } from "./usePasskeys";

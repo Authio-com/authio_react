@@ -286,7 +286,10 @@ await addPasskey({
 - `enrollPasskey` — redirects to hosted UI `?mode=add_credential` when
   the SPA origin differs from the WebAuthn RP ID.
 - `listPasskeys` / `renamePasskey` / `revokePasskey` — CRUD against
-  `/v1/me/passkeys` with a session `accessToken`.
+  `/v1/me/passkeys` with a session `accessToken`. `revokePasskey` prompts
+  for a passkey to confirm; pass `code` (authenticator or recovery code) to
+  confirm without one, for example when your app runs on a different host
+  than the sign-in UI.
 - `<PasskeyManager />` + `usePasskeys()` — drop-in UI for customer apps.
 
 ### `AuthioError`

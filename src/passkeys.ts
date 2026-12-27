@@ -1,5 +1,5 @@
 import { AuthioError } from "@useauthio/node";
-import { startRegistration } from "@simplewebauthn/browser";
+import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { authioFetch } from "./fetch";
 import { AUTHIO_MESSAGES } from "./errors";
 import { isBrowser } from "./ssr";
@@ -240,18 +240,80 @@ export async function renamePasskey(
   });
 }
 
-/** Revoke a passkey (`DELETE /v1/me/passkeys/{credentialId}`). */
+export interface RevokePasskeyOptions extends PasskeyApiOptions {
+  /**
+   * WebAuthn ceremony origin (sent as `X-Authio-Origin`). Defaults to
+   * `window.location.origin` in the browser.
+   */
+  origin?: string;
+  /**
+   * A current authenticator code or an unused recovery code. When set, it is
+   * the proof and no passkey prompt is shown.
+   */
+  code?: string;
+}
+
+/**
+ * Revoke a passkey. Authio asks for fresh proof that this is the account's
+ * owner: by default the browser prompts for a passkey; pass `code` to use an
+ * authenticator or recovery code instead.
+ *
+ * Throws `no_passkey_to_confirm_with` when no passkey can confirm on this
+ * origin, `webauthn_cancelled` when the prompt is closed, and `last_passkey`
+ * for the user's only passkey. For the first two, ask for a `code` and retry.
+ */
 export async function revokePasskey(
-  opts: PasskeyApiOptions,
+  opts: RevokePasskeyOptions,
   credentialId: string,
 ): Promise<void> {
-  await authioFetch<{ ok: boolean }>({
-    apiUrl: opts.apiUrl,
-    projectId: opts.projectId,
-    path: `/v1/me/passkeys/${encodeURIComponent(credentialId)}`,
-    method: "DELETE",
-    signal: opts.signal,
-    fetchImpl: opts.fetchImpl,
-    extraHeaders: bearerHeaders(opts.accessToken),
-  });
+  const path = `/v1/me/passkeys/${encodeURIComponent(credentialId)}`;
+  const call = <T>(req: {
+    path: string;
+    method: "POST" | "DELETE";
+    body?: unknown;
+    headers?: Record<string, string>;
+  }) =>
+    authioFetch<T>({
+      apiUrl: opts.apiUrl,
+      projectId: opts.projectId,
+      path: req.path,
+      method: req.method,
+      body: req.body,
+      signal: opts.signal,
+      fetchImpl: opts.fetchImpl,
+      extraHeaders: {
+        ...bearerHeaders(
+          opts.accessToken,
+          opts.origin ?? (isBrowser() ? window.location.origin : undefined),
+        ),
+        ...req.headers,
+      },
+    });
+
+  if (opts.code) {
+    await call({
+      path,
+      method: "DELETE",
+      headers: { "X-Authio-Step-Up-Code": opts.code },
+    });
+    return;
+  }
+
+  const options = await call<
+    Parameters<typeof startAuthentication>[0]["optionsJSON"]
+  >({ path: `${path}/revoke/options`, method: "POST", body: {} });
+
+  let credential: Awaited<ReturnType<typeof startAuthentication>>;
+  try {
+    credential = await startAuthentication({ optionsJSON: options });
+  } catch (err) {
+    const e = new AuthioError({
+      code: "webauthn_cancelled",
+      message: AUTHIO_MESSAGES.webauthn_cancelled,
+      status: 0,
+    });
+    Object.defineProperty(e, "cause", { value: err, enumerable: false });
+    throw e;
+  }
+  await call({ path: `${path}/revoke`, method: "POST", body: { credential } });
 }
